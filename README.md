@@ -81,7 +81,7 @@ Deploying instead? Render works from a phone with no terminal. Follow [docs/SETU
 | [DEPLOYMENT.md](DEPLOYMENT.md) | The long Render walkthrough with troubleshooting |
 | [docs/archive](docs/archive/README-full-original.md) | The complete original notes, kept for reference |
 
-## Project layout
+## Project layout 
 
 A lean repository:
 
