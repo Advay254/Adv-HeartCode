@@ -63,6 +63,8 @@
   }
 
   function init() {
+    // Tells the safety net in the page head that this script did run.
+    window.__hcReveal = true;
     var targets = document.querySelectorAll('[data-reveal], [data-countup]');
     if (targets.length === 0) return;
 
