@@ -1,5 +1,6 @@
 const { getPool } = require('../db/init');
 const { verifySession } = require('../lib/auth');
+const { safeDecode } = require('../lib/cookies');
 
 const COOKIE_NAME = 'heartcode_admin_session';
 
@@ -17,7 +18,9 @@ function getSessionCookie(req) {
     if (idx === -1) continue;
     const name = part.slice(0, idx).trim();
     if (name === COOKIE_NAME) {
-      return decodeURIComponent(part.slice(idx + 1).trim());
+      // A malformed value must never throw; it simply counts as no session.
+      const decoded = safeDecode(part.slice(idx + 1).trim());
+      return decoded === null ? undefined : decoded;
     }
   }
 
