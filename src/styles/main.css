@@ -1,18 +1,74 @@
-/* v1.0.7 public design system source file — compiled to
-   public/styles/main.css via `npm run build:css` (tailwindcss CLI).
-   PUBLIC-facing pages only; the admin dashboard keeps its own separate
-   stylesheet (public/dashboard-assets/admin.css) and visual design,
-   untouched this version.
+/* Public design system source file, compiled to public/styles/main.css via
+   `npm run build:css` (tailwindcss CLI). PUBLIC-facing pages only; the admin
+   dashboard keeps its own stylesheet (public/dashboard-assets/admin.css).
 
-   @import MUST be the first rule in the file per the CSS spec (aside from
-   @charset) — this is passed through as-is by the Tailwind CLI (no
-   postcss-import plugin is configured, so it isn't fetched/inlined at
-   build time), and resolved by the visitor's own browser at runtime. The
-   two <link rel="preconnect"> hints for the same two font hosts live in
-   views/partials/public-head.ejs, ahead of this stylesheet's own <link>,
-   so the browser can open those connections before it's even finished
-   downloading/parsing this file. */
-@import url("https://fonts.googleapis.com/css2?family=Anton&family=Inter:opsz,wght@14..32,100..900&family=Poppins:wght@400;500;600;700;800&display=swap");
+   Fonts are self-hosted (public/fonts/*.woff2, Latin subset) instead of being
+   pulled in with a Google Fonts @import. A CSS @import blocks rendering until
+   the second stylesheet has downloaded too, which is a real cost on a slow
+   mobile connection. `font-display: swap` shows text straight away in a
+   metric-matched fallback, so the swap causes little or no layout shift. The
+   fonts needed above the fold are preloaded in views/partials/public-head.ejs. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/inter-latin-wght-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Anton";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/anton-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/poppins-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/fonts/poppins-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/fonts/poppins-latin-600-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/poppins-latin-700-normal.woff2") format("woff2");
+}
+/* Metric-adjusted local fallbacks, used until the web font has loaded. The
+   override numbers are approximations for Arial, close enough to keep the
+   text from visibly jumping when the real font arrives. */
+@font-face {
+  font-family: "Inter Fallback";
+  src: local("Arial");
+  size-adjust: 107.1%;
+  ascent-override: 90.5%;
+  descent-override: 22.6%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Poppins Fallback";
+  src: local("Arial");
+  size-adjust: 112.6%;
+  ascent-override: 93.2%;
+  descent-override: 31.1%;
+  line-gap-override: 8.9%;
+}
 
 @tailwind base;
 @tailwind components;
@@ -265,37 +321,34 @@
 }
 
 /* data-reveal / .is-visible: driven by public/site-interactions.js's
-   IntersectionObserver, CSS transitions only (no JS-driven animation
-   frames for this one — count-up is the only rAF-driven effect, see that
-   file). Respects prefers-reduced-motion by skipping straight to the
-   visible end state with no transition at all. */
-[data-reveal] {
+   IntersectionObserver, CSS transitions only. Content is VISIBLE BY DEFAULT.
+   It is only hidden while the page is waiting to animate it in, and only when
+   the tiny inline script in views/partials/public-head.ejs has put the `js`
+   class on <html>. With JavaScript blocked or failing, nothing is hidden.
+   `.reveal-all` is the safety net: the head script adds it after a few
+   seconds if site-interactions.js never ran. Anything above the fold must not
+   carry data-reveal at all (see docs/PERFORMANCE.md). */
+.js [data-reveal] {
   opacity: 0;
   transform: translateY(20px);
   transition: opacity 0.6s ease-out, transform 0.6s ease-out;
 }
-/* v1.1.3: optional directional variants for the Skilline-styled landing
-   page's alternating split_image_text sections (data-reveal="left" /
-   "right", image sliding in from whichever side it sits on) — purely
-   additive. public/site-interactions.js only ever checks
-   hasAttribute('data-reveal'), never its value, so every existing bare
-   data-reveal usage elsewhere on the site (explore/build/checkout/etc.)
-   keeps behaving exactly as before with zero JS changes. The
-   `.is-visible` end-state rule below is a higher-specificity
-   attribute+class selector, so it correctly wins over whichever
-   directional starting transform applied. */
-[data-reveal="left"] {
+/* Optional directional variants for split sections (image sliding in from
+   the side it sits on). The `.is-visible` rule below has higher specificity,
+   so it wins over whichever starting transform applied. */
+.js [data-reveal="left"] {
   transform: translateX(-28px);
 }
-[data-reveal="right"] {
+.js [data-reveal="right"] {
   transform: translateX(28px);
 }
-[data-reveal].is-visible {
+.js [data-reveal].is-visible,
+.js.reveal-all [data-reveal] {
   opacity: 1;
   transform: translateY(0);
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-reveal] {
+  .js [data-reveal] {
     opacity: 1;
     transform: none;
     transition: none;
