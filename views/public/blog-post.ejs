@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<%- include('../partials/public-head') %>
+</head>
+<body class="bg-white font-sans text-hc-ink antialiased" data-page="blog-post">
+<%- include('../partials/public-body-start-scripts') %>
+
+<%- include('../partials/public-nav') %>
+
+<main class="bg-white px-4 py-12 sm:px-6 sm:py-16">
+  <article class="mx-auto max-w-3xl">
+    <nav aria-label="Breadcrumb" class="text-sm text-hc-ink/50">
+      <a href="/" class="hover:text-hc-ink">Home</a> <span aria-hidden="true">/</span>
+      <a href="/blog" class="hover:text-hc-ink">Blog</a>
+    </nav>
+    <h1 class="mt-4 font-display text-3xl text-hc-ink sm:text-5xl"><%= post.title %></h1>
+    <p class="mt-4 text-sm text-hc-ink/60">
+      <% if (post.authorName) { %>By <%= post.authorName %> <span aria-hidden="true">&middot;</span> <% } %>
+      <time datetime="<%= new Date(post.publishedAt).toISOString() %>"><%= new Date(post.publishedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) %></time>
+      <% if (new Date(post.updatedAt) - new Date(post.publishedAt) > 86400000) { %>
+        <span aria-hidden="true">&middot;</span> Updated <time datetime="<%= new Date(post.updatedAt).toISOString() %>"><%= new Date(post.updatedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) %></time>
+      <% } %>
+      <span aria-hidden="true">&middot;</span> <%= readingMinutes %> min read
+    </p>
+
+    <% if (post.coverImageUrl) { %>
+      <img src="<%= post.coverImageUrl %>" alt="<%= post.coverImageAlt %>" width="1200" height="630" class="mt-8 aspect-[1200/630] w-full rounded-2xl object-cover" fetchpriority="high" decoding="async">
+    <% } %>
+
+    <% if (toc.length) { %>
+    <nav aria-label="In this article" class="mt-8 rounded-2xl border border-black/10 bg-hc-blue/5 p-5">
+      <p class="text-sm font-semibold text-hc-ink">In this article</p>
+      <ul class="mt-2 space-y-1 text-sm">
+        <% toc.forEach(function (h) { %>
+          <li class="<%= h.level === 3 ? 'pl-4' : '' %>"><a class="text-hc-blue hover:underline" href="#<%= h.id %>"><%= h.text %></a></li>
+        <% }); %>
+      </ul>
+    </nav>
+    <% } %>
+
+    <div class="legal-content mt-8">
+      <%- bodyHtml %>
+    </div>
+
+    <% if (post.tags.length) { %>
+    <p class="mt-8 flex flex-wrap gap-2 text-sm">
+      <% post.tags.forEach(function (t) { %><a href="/blog/tag/<%= t %>" class="rounded-full border border-black/10 px-3 py-1 text-hc-ink/70 hover:bg-hc-blue/5"><%= t.replace(/-/g, ' ') %></a><% }); %>
+    </p>
+    <% } %>
+
+    <% if (cta) { %>
+    <aside class="mt-12 rounded-2xl bg-hc-blue p-6 text-white sm:p-8" aria-label="Try it yourself">
+      <p class="text-xs font-semibold uppercase tracking-widest text-hc-yellow">Make one yourself</p>
+      <h2 class="mt-2 text-xl font-semibold"><%= cta.name %></h2>
+      <p class="mt-2 text-sm text-white/80"><%= cta.description %></p>
+      <a href="<%= cta.href %>" class="mt-5 inline-block rounded-full bg-hc-yellow px-6 py-3 text-sm font-semibold text-hc-ink">Start building</a>
+    </aside>
+    <% } %>
+  </article>
+
+  <% if (related.length) { %>
+  <section class="mx-auto mt-16 max-w-6xl" aria-labelledby="related-heading">
+    <h2 id="related-heading" class="text-xl font-semibold text-hc-ink">Keep reading</h2>
+    <div class="mt-6 grid gap-6 sm:grid-cols-3">
+      <% related.forEach(function (p) { %>
+        <article class="hc-panel hc-panel-hover p-5">
+          <h3 class="text-base font-semibold"><a href="/blog/<%= p.slug %>" class="hover:text-hc-blue"><%= p.title %></a></h3>
+          <p class="mt-2 line-clamp-3 text-sm text-hc-ink/60"><%= p.excerpt %></p>
+        </article>
+      <% }); %>
+    </div>
+  </section>
+  <% } %>
+</main>
+
+<%- include('../partials/public-footer') %>
+<%- include('../partials/public-footer-scripts') %>
+</body>
+</html>

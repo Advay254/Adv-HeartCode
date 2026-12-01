@@ -1,17 +1,29 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<%- include('../partials/public-head') %>
+<%- include('../partials/public-head', { noindex: true }) %>
 </head>
-<body>
+<body class="bg-white font-sans text-hc-ink antialiased" data-page="not-found">
 <%- include('../partials/public-body-start-scripts') %>
-<div class="site-shell">
-  <main class="site-main" style="text-align:center; padding-top:4rem;">
-    <h1>Not found</h1>
-    <p><%= message || "We couldn't find what you were looking for." %></p>
-    <p><a href="/" class="btn">← Back home</a></p>
-  </main>
-</div>
+
+<%- include('../partials/public-nav') %>
+
+<main class="bg-white px-4 py-20 sm:px-6 sm:py-28">
+  <div class="mx-auto max-w-xl text-center">
+    <div class="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-hc-blue/10 text-hc-blue [&>svg]:h-7 [&>svg]:w-7">
+      <%- getIconSvg('heart') %>
+    </div>
+    <p class="mt-6 text-xs font-semibold uppercase tracking-widest text-hc-blue">Error 404</p>
+    <h1 class="mt-2 font-display text-4xl uppercase text-hc-ink sm:text-5xl">This page took a wrong turn</h1>
+    <p class="mt-4 text-base text-hc-ink/70"><%= (typeof message !== 'undefined' && message) ? message : "We could not find what you were looking for. It may have moved, or the address may have a typo." %></p>
+    <div class="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+      <a href="/explore" class="rounded-full bg-hc-blue px-6 py-3 text-sm font-semibold text-white">Browse website types</a>
+      <a href="/" class="rounded-full border border-black/10 px-6 py-3 text-sm font-semibold text-hc-ink hover:bg-hc-blue/5">Back to the home page</a>
+    </div>
+  </div>
+</main>
+
+<%- include('../partials/public-footer') %>
 <%- include('../partials/public-footer-scripts') %>
 </body>
 </html>

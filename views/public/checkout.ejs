@@ -21,7 +21,7 @@
   <div class="mx-auto max-w-md">
     <div class="hc-panel border border-black/5 p-6 sm:p-8" data-reveal>
       <p class="text-sm font-semibold uppercase tracking-widest text-hc-blue"><%= websiteType.name %></p>
-      <p id="priceDisplay" class="mt-1 font-display text-4xl text-hc-ink"><%= isFree ? 'Free' : websiteType.chargeDisplay %></p>
+      <p id="priceDisplay" class="mt-1 font-display text-4xl text-hc-ink"><%= isFree ? freeLabel : websiteType.chargeDisplay %></p>
       <% if (isFree) { %>
       <p class="mt-2 text-sm text-hc-ink/70">
         We will email you a one-time link. Open it within <%= freeLinkMinutes %> minutes and your site goes live.

@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<%- include('../partials/public-head') %>
+</head>
+<body class="bg-white font-sans text-hc-ink antialiased" data-page="blog">
+<%- include('../partials/public-body-start-scripts') %>
+
+<%- include('../partials/public-nav') %>
+
+<header class="bg-hc-blue px-4 py-14 text-center sm:px-6 sm:py-20">
+  <div class="mx-auto max-w-3xl">
+    <p class="mb-3 inline-block rounded-full bg-white/10 px-4 py-1 text-xs font-semibold uppercase tracking-widest text-hc-yellow">Blog</p>
+    <h1 class="font-display text-4xl uppercase text-white sm:text-5xl"><%= activeTag ? 'Tagged: ' + activeTag.replace(/-/g, ' ') : 'Ideas and guides' %></h1>
+    <p class="mt-4 text-base text-white/80 sm:text-lg"><%= pageDescription %></p>
+  </div>
+</header>
+
+<main class="bg-white px-4 py-14 sm:px-6">
+  <div class="mx-auto max-w-6xl">
+    <% if (tags.length) { %>
+    <nav aria-label="Blog tags" class="mb-10 flex flex-wrap justify-center gap-2">
+      <a href="/blog" class="rounded-full border border-black/10 px-4 py-1.5 text-sm <%= !activeTag ? 'bg-hc-blue text-white' : 'text-hc-ink/70 hover:bg-hc-blue/5' %>"<%= !activeTag ? ' aria-current="page"' : '' %>>All posts</a>
+      <% tags.forEach(function (t) { %>
+        <a href="/blog/tag/<%= t.tag %>" class="rounded-full border border-black/10 px-4 py-1.5 text-sm <%= activeTag === t.tag ? 'bg-hc-blue text-white' : 'text-hc-ink/70 hover:bg-hc-blue/5' %>"<%= activeTag === t.tag ? ' aria-current="page"' : '' %>><%= t.tag.replace(/-/g, ' ') %></a>
+      <% }); %>
+    </nav>
+    <% } %>
+
+    <% if (posts.length === 0) { %>
+      <div class="mx-auto max-w-md py-16 text-center">
+        <h2 class="text-lg font-semibold text-hc-ink">No posts yet</h2>
+        <p class="mt-2 text-sm text-hc-ink/60">New articles will appear here soon. In the meantime, <a class="text-hc-blue underline" href="/explore">browse website types</a>.</p>
+      </div>
+    <% } else { %>
+      <div class="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+        <% posts.forEach(function (p, i) { %>
+          <article class="hc-panel hc-panel-hover flex flex-col overflow-hidden">
+            <% if (p.coverImageUrl) { %>
+              <a href="/blog/<%= p.slug %>" tabindex="-1" aria-hidden="true">
+                <img src="<%= p.coverImageUrl %>" alt="<%= p.coverImageAlt %>" width="800" height="450" class="aspect-video w-full object-cover" loading="<%= i < 2 ? 'eager' : 'lazy' %>" decoding="async">
+              </a>
+            <% } %>
+            <div class="flex flex-1 flex-col p-6">
+              <p class="text-xs text-hc-ink/50">
+                <time datetime="<%= new Date(p.publishedAt).toISOString() %>"><%= new Date(p.publishedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) %></time>
+                <span aria-hidden="true"> &middot; </span><%= p.readingMinutes %> min read
+              </p>
+              <h2 class="mt-2 text-lg font-semibold text-hc-ink"><a href="/blog/<%= p.slug %>" class="hover:text-hc-blue"><%= p.title %></a></h2>
+              <p class="mt-2 line-clamp-3 flex-1 text-sm text-hc-ink/60"><%= p.excerpt %></p>
+              <a href="/blog/<%= p.slug %>" class="mt-4 text-sm font-semibold text-hc-blue">Read the article<span class="sr-only">: <%= p.title %></span></a>
+            </div>
+          </article>
+        <% }); %>
+      </div>
+
+      <% if (pages > 1) { %>
+      <nav class="mt-12 flex items-center justify-center gap-3 text-sm" aria-label="Pagination">
+        <% if (page > 1) { %><a href="<%= pagePath(page - 1) %>" rel="prev" class="rounded-full border border-black/10 px-4 py-2 hover:bg-hc-blue/5">Newer posts</a><% } %>
+        <span class="text-hc-ink/60">Page <%= page %> of <%= pages %></span>
+        <% if (page < pages) { %><a href="<%= pagePath(page + 1) %>" rel="next" class="rounded-full border border-black/10 px-4 py-2 hover:bg-hc-blue/5">Older posts</a><% } %>
+      </nav>
+      <% } %>
+    <% } %>
+  </div>
+</main>
+
+<%- include('../partials/public-footer') %>
+<%- include('../partials/public-footer-scripts') %>
+</body>
+</html>
