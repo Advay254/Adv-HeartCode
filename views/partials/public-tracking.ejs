@@ -1,0 +1,9 @@
+<%#
+  Pixel loader. Emitted only when at least one platform is enabled with a valid
+  id (lib/tracking.js). The JSON below holds public ids only. public/tracking.js
+  decides what actually loads, after the visitor's choice.
+%>
+<% if (typeof trackingConfig !== 'undefined' && trackingConfig) { %>
+<script type="application/json" id="hc-tracking"><%- safeJsonLd({ cfg: trackingConfig, purchase: (typeof trackingPurchase !== 'undefined' ? trackingPurchase : null), page: (typeof trackingPage !== 'undefined' ? trackingPage : '') }) %></script>
+<script src="<%= assetUrl('/tracking.js') %>" defer></script>
+<% } %>

@@ -1,38 +1,86 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title><%= typeof pageTitle !== 'undefined' && pageTitle ? pageTitle + ', ' + siteSettings.site_title : siteSettings.site_title %></title>
-<%
-  // v1.1.2 Part A: per-page meta description override, same fallback shape
-  // as pageTitle above -- a route can pass `pageDescription` (e.g. a
-  // website type's seo_description) to target that page's own search
-  // intent; any page that doesn't set it keeps today's exact behavior
-  // (the global siteSettings.meta_description).
-  var effectiveDescription = (typeof pageDescription !== 'undefined' && pageDescription) ? pageDescription : siteSettings.meta_description;
+<%#
+  Content is visible by default. This one-line script marks the page as
+  JavaScript-capable so the scroll reveal can hide below-the-fold sections
+  until they animate in. If site-interactions.js has not run after 4 seconds
+  (blocked, slow or failed), `reveal-all` shows everything. See
+  docs/PERFORMANCE.md: nothing above the fold may depend on JavaScript.
 %>
-<meta name="description" content="<%= effectiveDescription %>">
-<meta property="og:type" content="website">
-<meta property="og:title" content="<%= typeof pageTitle !== 'undefined' && pageTitle ? pageTitle + ', ' + siteSettings.site_title : siteSettings.site_title %>">
-<meta property="og:description" content="<%= effectiveDescription %>">
-<% if (siteSettings.og_image_url) { %><meta property="og:image" content="<%= siteSettings.og_image_url %>"><% } %>
-<% if (siteSettings.favicon_url) { %><link rel="icon" href="<%= siteSettings.favicon_url %>"><% } %>
+<script>document.documentElement.classList.add('js');setTimeout(function(){if(!window.__hcReveal)document.documentElement.classList.add('reveal-all')},4000);</script>
+<%
+  var _hasPageTitle = typeof pageTitle !== 'undefined' && pageTitle;
+  var effectiveTitle = _hasPageTitle ? pageTitle + ', ' + siteSettings.site_title : siteSettings.site_title;
+  // Per-page meta description override, falling back to the site-wide one.
+  var effectiveDescription = (typeof pageDescription !== 'undefined' && pageDescription) ? pageDescription : siteSettings.meta_description;
 
-<!-- v1.0.7: preconnect hints for the two Google Fonts hosts, ahead of the
-     @import inside /styles/main.css that actually requests Anton + Inter
-     — lets the browser open both connections before it's even finished
-     downloading/parsing the stylesheet that needs them. -->
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="/styles/main.css">
-<link rel="stylesheet" href="/site.css">
-<script src="/site-interactions.js" defer></script>
-<script src="/funnel.js" defer></script>
-<script src="/site.js" defer></script><% if (typeof analytics !== 'undefined' && analytics) { %><%- include('public-analytics') %><% } %>
+  // Absolute, canonical URLs always come from the configured public base URL
+  // (routes/public.js sets `baseUrl`), never from the raw Host header.
+  var _base = (typeof baseUrl !== 'undefined' && baseUrl) ? baseUrl : '';
+  var _path = (typeof canonicalPath !== 'undefined' && canonicalPath) ? canonicalPath : '';
+  var canonicalUrl = (_base && _path) ? _base + (_path === '/' ? '/' : _path) : '';
+  var _noindex = (typeof noindex !== 'undefined' && noindex) ? true : false;
+  var _robots = (typeof robotsDirective !== 'undefined' && robotsDirective) ? robotsDirective : (_noindex ? 'noindex, nofollow' : '');
+
+  function absoluteUrl(u) {
+    if (!u) return '';
+    if (/^https:\/\//i.test(u)) return u;
+    if (u.charAt(0) === '/' && _base) return _base + u;
+    return '';
+  }
+  var _ogImageSource = (typeof ogImage !== 'undefined' && ogImage) ? ogImage : siteSettings.og_image_url;
+  var _ogImage = absoluteUrl(_ogImageSource);
+  var _ogType = (typeof ogType !== 'undefined' && ogType) ? ogType : 'website';
+  var _article = (typeof articleMeta !== 'undefined' && articleMeta) ? articleMeta : null;
+  var _brandColor = '#183FAD';
+%>
+<title><%= effectiveTitle %></title>
+<meta name="description" content="<%= effectiveDescription %>">
+<% if (canonicalUrl && !_noindex) { %><link rel="canonical" href="<%= canonicalUrl %>"><% } %>
+<% if (_robots) { %><meta name="robots" content="<%= _robots %>"><% } %>
+<% if (typeof relPrev !== 'undefined' && relPrev) { %><link rel="prev" href="<%= relPrev %>"><% } %>
+<% if (typeof relNext !== 'undefined' && relNext) { %><link rel="next" href="<%= relNext %>"><% } %>
+<meta name="theme-color" content="<%= _brandColor %>">
+<meta property="og:type" content="<%= _ogType %>">
+<meta property="og:title" content="<%= effectiveTitle %>">
+<meta property="og:description" content="<%= effectiveDescription %>">
+<% if (canonicalUrl) { %><meta property="og:url" content="<%= canonicalUrl %>"><% } %>
+<meta property="og:site_name" content="<%= siteSettings.site_title %>">
+<meta property="og:locale" content="en_US">
+<% if (_ogImage) { %><meta property="og:image" content="<%= _ogImage %>"><% } %>
+<% if (_article) { %>
+<% if (_article.publishedTime) { %><meta property="article:published_time" content="<%= _article.publishedTime %>"><% } %>
+<% if (_article.modifiedTime) { %><meta property="article:modified_time" content="<%= _article.modifiedTime %>"><% } %>
+<% (_article.tags || []).forEach(function (tg) { %><meta property="article:tag" content="<%= tg %>"><% }); %>
+<% } %>
+<meta name="twitter:card" content="<%= _ogImage ? 'summary_large_image' : 'summary' %>">
+<meta name="twitter:title" content="<%= effectiveTitle %>">
+<meta name="twitter:description" content="<%= effectiveDescription %>">
+<% if (_ogImage) { %><meta name="twitter:image" content="<%= _ogImage %>"><% } %>
+<% if (siteSettings.favicon_url) { %><link rel="icon" href="<%= siteSettings.favicon_url %>"><% } %>
+<% if (typeof alternates !== 'undefined' && alternates) { alternates.forEach(function (a) { %>
+<link rel="alternate" type="<%= a.type %>" href="<%= a.href %>"<% if (a.title) { %> title="<%= a.title %>"<% } %>>
+<% }); } %>
+
+<%# Self-hosted fonts: no third-party request in the head. Only the files
+    needed for the first paint are preloaded. %>
+<% if (typeof preloadHero !== 'undefined' && preloadHero) { %>
+<link rel="preload" as="font" type="font/woff2" href="/fonts/poppins-latin-700-normal.woff2" crossorigin>
+<link rel="preload" as="font" type="font/woff2" href="/fonts/poppins-latin-400-normal.woff2" crossorigin>
+<link rel="preload" as="image" type="image/webp" href="/images/landing/hero-girl-lg.webp" imagesrcset="/images/landing/hero-girl-sm.webp 480w, /images/landing/hero-girl-lg.webp 774w" imagesizes="(min-width: 1024px) 480px, (min-width: 640px) 70vw, 75vw" fetchpriority="high">
+<% } else { %>
+<link rel="preload" as="font" type="font/woff2" href="/fonts/inter-latin-wght-normal.woff2" crossorigin>
+<% } %>
+<link rel="stylesheet" href="<%= assetUrl('/styles/main.css') %>">
+<link rel="stylesheet" href="<%= assetUrl('/site.css') %>">
+<script src="<%= assetUrl('/site-interactions.js') %>" defer></script>
+<script src="<%= assetUrl('/funnel.js') %>" defer></script>
+<script src="<%= assetUrl('/site.js') %>" defer></script><% if (typeof analytics !== 'undefined' && analytics) { %><%- include('public-analytics') %><% } %>
 
 <% if (typeof activeScripts !== 'undefined' && activeScripts.head && activeScripts.head.length) { %>
-<%# v1.0.7: admin-pasted third-party snippets (routes/adminScripts.js), rendered
-    verbatim -- this is exactly the injection point publicCsp in server.js
-    was loosened for. Public pages only; see that file's comment and
-    lib/siteScripts.js for why this never reaches an admin-authenticated render. %>
+<%# Admin-pasted third-party snippets (routes/adminScripts.js), rendered
+    verbatim. This is exactly the injection point publicCsp in server.js was
+    loosened for. Public pages only; see lib/siteScripts.js. %>
 <% activeScripts.head.forEach(function (scriptContent) { %>
 <%- scriptContent %>
 <% }); %>
@@ -40,20 +88,11 @@
 
 <% if (typeof structuredData !== 'undefined' && structuredData && structuredData.length) { %>
 <%#
-  v1.1.2 Part A: JSON-LD structured data. A route passes an ARRAY of plain
-  JS objects (never a pre-built string -- JSON.stringify below is what
-  actually serializes it, so there's no way for this to end up
-  double-encoded or hand-assembled). publicCsp already allows
-  'unsafe-inline' script-src (see server.js's comment on that policy,
-  added in v1.0.7 for the script-injection manager) so a plain inline
-  <script type="application/ld+json"> block here needs no further CSP
-  changes -- 'unsafe-inline' covers any inline script content, not just
-  the admin-pasted kind above.
-  Each object is expected to be one complete schema.org entity (e.g. one
-  Organization, one Product) -- see routes/public.js for what's actually
-  built for the homepage vs. a /build/:slug page.
+  JSON-LD structured data. A route passes an ARRAY of plain objects. Each is
+  serialised with safeJsonLd(), which escapes < > & and the JS line separators
+  so admin-entered text can never close the script tag.
 %>
 <% structuredData.forEach(function (entity) { %>
-<script type="application/ld+json"><%- JSON.stringify(entity) %></script>
+<script type="application/ld+json"><%- safeJsonLd(entity) %></script>
 <% }); %>
 <% } %>

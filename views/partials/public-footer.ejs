@@ -26,6 +26,9 @@
       <a href="/privacy-policy" class="transition-colors hover:text-hc-ink/60">Privacy Policy</a>
       <a href="/terms" class="transition-colors hover:text-hc-ink/60">Terms and Conditions</a>
       <a href="/cookie-policy" class="transition-colors hover:text-hc-ink/60">Cookie Policy</a>
+      <% if (typeof trackingConfig !== 'undefined' && trackingConfig) { %>
+        <button type="button" data-hc-consent-open class="transition-colors hover:text-hc-ink/60">Cookie settings</button>
+      <% } %>
     </nav>
   </div>
   <%- include('./public-footer-extras', { footerExtrasVariant: 'light' }) %>
