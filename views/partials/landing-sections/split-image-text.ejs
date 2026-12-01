@@ -2,6 +2,7 @@
   var sit = section.content;
   var headingHtml = highlightWord(sit.heading, sit.highlighted_word, 'text-' + (sit.decorative_accent_color || 'sk-yellow-deep'));
   var imagePath = getLandingImageAsset(sit.image_asset_key);
+  var imageSet = getLandingImageSet(sit.image_asset_key);
   // DOM order is always [image column, text column] — image_side only
   // ever flips which side each visually lands on via flex-direction, so
   // there's exactly one reordering mechanism to reason about rather than
@@ -19,7 +20,7 @@
              adjacent heading/body_text/CTA already state this section's
              point in full; the image is illustrative support, not a
              distinct source of information. -->
-        <img src="<%= imagePath %>" alt="" class="mx-auto w-full max-w-md rounded-2xl shadow-xl sm:max-w-lg md:max-w-none" loading="lazy">
+        <img src="<%= imageSet ? imageSet.src : imagePath %>"<% if (imageSet) { %> srcset="<%= imageSet.srcset %>" sizes="(min-width: 768px) 560px, (min-width: 640px) 512px, 92vw" width="<%= imageSet.width %>" height="<%= imageSet.height %>"<% } %> alt="" class="mx-auto w-full max-w-md rounded-2xl shadow-xl sm:max-w-lg md:max-w-none" loading="lazy" decoding="async">
       <% } else { %>
         <!-- No image_asset_key resolves for this instance (an
              admin-created section — see lib/landingSectionTypes.js's

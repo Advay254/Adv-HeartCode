@@ -18,7 +18,7 @@
       %>
       <div class="mt-10 grid gap-6 sm:grid-cols-2">
         <% cic.cards.forEach(function (card) { %>
-          <% var imagePath = getLandingImageAsset(card.image_asset_key); %>
+          <% var imagePath = getLandingImageAsset(card.image_asset_key); var imageSet = getLandingImageSet(card.image_asset_key); %>
           <div class="group relative isolate flex h-80 flex-col justify-end overflow-hidden rounded-2xl p-8 shadow-lg sm:h-96" data-reveal>
             <% if (imagePath) { %>
               <!-- v1.1.9 Part B alt-text audit: decorative (alt=""). This
@@ -26,7 +26,7 @@
                    and text (overlay_label + button_text below) that
                    already states what the card is about -- the photo
                    itself adds atmosphere, not information. -->
-              <img src="<%= imagePath %>" alt="" class="absolute inset-0 -z-10 h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-105" loading="lazy">
+              <img src="<%= imageSet ? imageSet.src : imagePath %>"<% if (imageSet) { %> srcset="<%= imageSet.srcset %>" sizes="(min-width: 1024px) 380px, (min-width: 640px) 45vw, 92vw" width="<%= imageSet.width %>" height="<%= imageSet.height %>"<% } %> alt="" class="absolute inset-0 -z-10 h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-105" loading="lazy" decoding="async">
             <% } else { %>
               <div class="absolute inset-0 -z-10 bg-gradient-to-br from-sk-blue to-sk-blue-deep"></div>
             <% } %>

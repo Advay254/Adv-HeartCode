@@ -35,7 +35,7 @@
             <h3 class="mt-4 text-lg font-semibold text-hc-ink"><%= item.name %></h3>
             <p class="mt-1 line-clamp-2 text-sm text-hc-ink/60"><%= item.description %></p>
             <% if (item.displayPrimary) { %>
-              <p class="mt-4 text-base font-semibold text-hc-blue">From <%= item.displayPrimary %></p>
+              <p class="mt-4 text-base font-semibold text-hc-blue"><% if (item.teaserLabel) { %><%= item.teaserLabel %><% } else { %>From <%= item.displayPrimary %><% } %></p>
             <% } %>
           </a>
         <% }); %>
