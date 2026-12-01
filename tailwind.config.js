@@ -107,7 +107,11 @@ module.exports = {
       },
       fontFamily: {
         ...baseTheme.extend.fontFamily,
-        poppins: ['Poppins', 'sans-serif']
+        // Self-hosted fonts (see src/styles/main.css) with metric-matched
+        // fallbacks so the text does not jump when the web font arrives.
+        display: ['Anton', 'Impact', 'Arial Narrow', 'sans-serif'],
+        sans: ['Inter', 'Inter Fallback', 'system-ui', 'sans-serif'],
+        poppins: ['Poppins', 'Poppins Fallback', 'system-ui', 'sans-serif']
       },
       keyframes: {
         'sk-float': {

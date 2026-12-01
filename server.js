@@ -4,6 +4,7 @@ const path = require('path');
 const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
+const compression = require('compression');
 // v1.1.3: found while touching this file for an unrelated reason —
 // /health's version string was a hand-typed literal that had already
 // drifted at least one release behind package.json's actual "version"
@@ -37,6 +38,9 @@ const { logStartupWarnings } = require('./lib/securityWarnings');
 const clientIpConfig = require('./lib/clientIp');
 const { cleanupSessions } = require('./lib/auth');
 const { notifyAdminAlert } = require('./lib/notifications');
+const { processEmailOutbox } = require('./lib/emailOutbox');
+const { checkConfig } = require('./lib/configCheck');
+const { getSetupStatus, resetSetupCache } = require('./lib/setupState');
 const adminWebsiteTypesRouter = require('./routes/adminWebsiteTypes');
 const adminCategoriesRouter = require('./routes/adminCategories');
 const adminFaqRouter = require('./routes/adminFaq');
@@ -61,6 +65,12 @@ const reviewRouter = require('./routes/review');
 const { runReviewMaintenance } = require('./lib/reviewJobs');
 const analyticsProxyRouter = require('./routes/analyticsProxy');
 const publicRouter = require('./routes/public');
+const { invalidatePublicCaches, registerInvalidator } = require('./lib/publicCache');
+const { refreshSiteSettingsCache } = require('./lib/siteSettings');
+const { refreshLandingContentCache } = require('./lib/landingContent');
+const { refreshLandingSectionsCache } = require('./lib/landingSections');
+const { refreshFooterExtrasCache } = require('./lib/footerExtras');
+const { refreshSiteScriptsCache } = require('./lib/siteScripts');
 const apiBuildRouter = require('./routes/apiBuild');
 const eventsRouter = require('./routes/events');
 const webhooksRouter = require('./routes/webhooks');
@@ -70,7 +80,8 @@ const { getRealClientIp } = require('./lib/clientIp');
 const { refreshExchangeRates } = require('./lib/currency');
 const { seedEmailProviderFromEnvIfNeeded } = require('./lib/emailProvider');
 const { getIconSvg } = require('./lib/icons');
-const { getLandingImageAsset } = require('./lib/landingImageAssets');
+const { getLandingImageAsset, getLandingImageSet } = require('./lib/landingImageAssets');
+const { assetUrl } = require('./lib/assetVersion');
 const { escapeHtml, highlightWord } = require('./lib/template');
 const { renderErrorPageHtml } = require('./lib/errorPage');
 
@@ -124,6 +135,12 @@ app.locals.getIconSvg = getIconSvg;
 // path) via this, rather than every section partial needing its own
 // require().
 app.locals.getLandingImageAsset = getLandingImageAsset;
+// Responsive WebP set (src, srcset, width, height) for the same keys.
+app.locals.getLandingImageSet = getLandingImageSet;
+// /styles/main.css -> /styles/main.css?v=<content hash>, so CSS and JS can be cached for a year.
+app.locals.assetUrl = assetUrl;
+// Escapes JSON-LD for use inside a <script> tag (see lib/jsonLd.js).
+app.locals.safeJsonLd = require('./lib/jsonLd').safeJsonLd;
 
 // Same reasoning again — views/partials/landing-sections/hero.ejs and
 // split-image-text.ejs both need to escape a headline's surrounding text
@@ -132,6 +149,24 @@ app.locals.getLandingImageAsset = getLandingImageAsset;
 // that safely possible from inside an EJS template.
 app.locals.escapeHtml = escapeHtml;
 app.locals.highlightWord = highlightWord;
+
+// Every 429 response tells the client when to try again.
+app.use((req, res, next) => {
+  const status = res.status.bind(res);
+  res.status = (code) => {
+    if (code === 429 && !res.get('Retry-After')) res.set('Retry-After', '60');
+    return status(code);
+  };
+  next();
+});
+
+// ---- response compression ----
+// Mounted before everything that sends a body, including static files. The
+// middleware only compresses types that benefit (HTML, CSS, JS, JSON, SVG) and
+// skips already-compressed formats (WebP, WOFF2, PNG, JPEG, MP4). If a CDN such
+// as Cloudflare sits in front it receives an already-encoded body and passes it
+// on unchanged, so nothing is compressed twice.
+app.use(compression({ threshold: 1024 }));
 
 // ---- security headers ----
 // v1.0.7 split the single, site-wide CSP into two separate policies:
@@ -329,7 +364,22 @@ app.use(cors({ origin: false }));
 app.use(reviewRouter);
 app.use(publicRouter);
 
-app.use(express.static(path.join(__dirname, 'public')));
+// Static files. Fonts and images are cached for a year (they are replaced by
+// uploading a file under a new name). CSS and JS are cached for a year only when
+// requested with a ?v=<hash> URL (see lib/assetVersion.js); a plain request
+// revalidates. HTML is never served from here.
+const IMMUTABLE = 'public, max-age=31536000, immutable';
+app.use((req, res, next) => {
+  if (req.query && req.query.v && /\.(css|js)$/.test(req.path)) res.set('Cache-Control', IMMUTABLE);
+  next();
+});
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders(res, filePath) {
+    if (/\.(woff2|webp|png|jpe?g|svg|gif|ico|avif)$/i.test(filePath)) {
+      res.setHeader('Cache-Control', IMMUTABLE);
+    }
+  }
+}));
 
 // Admin API surface: not slug-gated (called by fetch from pages the browser
 // already loaded), but every route is session-gated and every
@@ -384,9 +434,45 @@ function adminJsonBodyParser(req, res, next) {
   // a mounted middleware) — e.g. '/website-types/12/template', not
   // '/api/admin/website-types/12/template'.
   const isLargeHtmlRoute = req.method === 'PUT' && LARGE_HTML_ADMIN_ROUTE_RE.test(req.path);
-  const limit = isLargeHtmlRoute ? ADMIN_LARGE_HTML_JSON_LIMIT : ADMIN_DEFAULT_JSON_LIMIT;
+  // Blog posts carry up to 300,000 characters of text.
+  const isBlogWrite = (req.method === 'POST' || req.method === 'PUT') && /^\/blog(\/preview|\/\d+)?$/.test(req.path);
+  const limit = isLargeHtmlRoute ? ADMIN_LARGE_HTML_JSON_LIMIT : (isBlogWrite ? '1mb' : ADMIN_DEFAULT_JSON_LIMIT);
   express.json({ limit, inflate: false })(req, res, next);
 }
+
+async function asyncHandlerGate(req, res, next) {
+  try {
+    if (/^\/(login|logout|session|backup)(\/|$)/.test(req.path)) return next();
+    if ((await getSetupStatus()) === 'pending') {
+      return res.status(409).json({ error: 'Finish the first-run setup first: choose Fresh start or Restore from backup.', setupPending: true });
+    }
+  } catch (_e) { /* never block on a read error */ }
+  return next();
+}
+
+// Any successful admin write may change public output (landing sections,
+// website types, FAQ, SEO pages, settings, scripts, blog, tracking...). Rather
+// than remember to clear caches in every route, clear them all after any
+// successful non-GET admin response. Cheap, because admin writes are rare.
+registerInvalidator(() => refreshSiteSettingsCache());
+registerInvalidator(() => refreshLandingContentCache());
+registerInvalidator(() => refreshLandingSectionsCache());
+registerInvalidator(() => refreshFooterExtrasCache());
+registerInvalidator(() => refreshSiteScriptsCache());
+app.use('/api/admin', (req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+    res.on('finish', () => {
+      if (res.statusCode < 400) { resetSetupCache(); invalidatePublicCaches('admin save').catch(() => {}); }
+    });
+  }
+  next();
+});
+
+// While a brand new install is still waiting for the owner's first-run choice
+// (fresh start or restore), the admin API answers 409 except for sign-in, the
+// backup/restore flow and the setup choice itself. The admin still has to be
+// signed in for any of it: a stranger cannot trigger a restore.
+app.use('/api/admin', asyncHandlerGate);
 
 app.use('/api/admin', adminJsonBodyParser);
 app.use('/api/admin', adminAuthApiRouter);
@@ -410,6 +496,11 @@ app.use('/api/admin/activity', adminActivityRouter);
 app.use('/api/admin/settings', adminSettingsRouter);
 app.use('/api/admin/site-settings', adminSiteSettingsRouter);
 app.use('/api/admin/scripts', adminScriptsRouter);
+app.use('/api/admin/blog', require('./routes/adminBlog'));
+app.use('/api/admin/backup', require('./routes/adminBackup'));
+// Automation endpoint: bearer token, outside the admin session area.
+app.use('/api/backup', require('./routes/backupApi'));
+app.use('/api/admin/tracking', require('./routes/adminTracking'));
 app.use('/api/admin/landing', adminLandingRouter);
 app.use('/api/admin/landing-sections', adminLandingSectionsRouter);
 app.use('/api/admin/pending-deployments', adminRecoveryRouter);
@@ -717,6 +808,38 @@ function startExchangeRateRefreshJob() {
 const REVIEW_JOB_INTERVAL_MS = 15 * 60 * 1000;
 const REVIEW_JOB_FIRST_RUN_DELAY_MS = 60 * 1000;
 
+// Retries confirmation emails that failed right after a deployment.
+function startEmailOutboxJob() {
+  const run = () => {
+    processEmailOutbox({ notifyAdmin: (p) => notifyAdminAlert({ event: 'email_failed', ...p }) })
+      .catch((err) => console.error('[EMAIL OUTBOX] Run failed:', err.message));
+  };
+  setTimeout(run, 45 * 1000);
+  setInterval(run, 5 * 60 * 1000);
+}
+
+// Tells the admin when no backup has been made for too long (default 3 days).
+function startBackupAlertJob() {
+  const run = async () => {
+    try {
+      const pool = getPool();
+      const r = await pool.query(
+        `SELECT recovery_public_key <> '' AS has_key, alert_after_days,
+                (last_export_at IS NULL OR last_export_at < NOW() - (alert_after_days || ' days')::interval) AS overdue,
+                (last_alert_at IS NULL OR last_alert_at < NOW() - interval '24 hours') AS can_alert,
+                (SELECT status FROM setup_state WHERE id = 1) AS setup
+           FROM backup_config WHERE id = 1`
+      );
+      const row = r.rows[0];
+      if (!row || !row.has_key || !row.overdue || !row.can_alert || row.setup === 'pending') return;
+      await pool.query('UPDATE backup_config SET last_alert_at = NOW() WHERE id = 1');
+      await notifyAdminAlert({ event: 'backup_overdue', title: 'No recent HeartCode backup', message: `No successful backup in the last ${row.alert_after_days} day(s). Check your backup automation or download one from the Backup page.` });
+    } catch (err) { console.error('[BACKUP] Alert check failed:', err.message); }
+  };
+  setTimeout(run, 2 * 60 * 1000);
+  setInterval(run, 6 * 60 * 60 * 1000);
+}
+
 function startReviewJob() {
   const run = () => { runReviewMaintenance().catch((err) => console.error('[REVIEWS] Maintenance run failed:', err.message)); };
   setTimeout(run, REVIEW_JOB_FIRST_RUN_DELAY_MS);
@@ -789,11 +912,14 @@ async function start() {
   } catch (err) {
     console.error('[SECURITY] Could not print startup warnings:', err.message);
   }
+  checkConfig().forEach((line) => console.warn(`[CONFIG] ${line}`));
   loginThrottle.startThrottleSweep((payload) => notifyAdminAlert(payload));
 
   startCleanupJob();
   startExchangeRateRefreshJob();
   startReviewJob();
+  startEmailOutboxJob();
+  startBackupAlertJob();
   startWithdrawalReconcileJob();
 
   app.listen(PORT, () => {
