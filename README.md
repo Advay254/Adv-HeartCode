@@ -18,7 +18,7 @@
 
 <img src="docs/assets/divider.svg" alt="" width="100%">
 
-## How it works
+## How it works 
 
 <img src="docs/assets/flow.svg" alt="Pick a type, fill in a short form, preview polished copy, pay and go live" width="100%">
 
