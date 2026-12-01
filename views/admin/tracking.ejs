@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<%- include('../partials/head') %>
+<title>Tracking Pixels | HeartCode Admin</title>
+</head>
+<body data-page="tracking">
+<div class="admin-shell">
+  <%- include('../partials/nav', { activePage: 'tracking' }) %>
+  <main class="admin-main">
+    <section class="admin-page-intro">
+      <div>
+        <p class="admin-eyebrow">Marketing</p>
+        <h1>Tracking Pixels</h1>
+        <p>Connect Meta, TikTok and Google so you can measure ads. Only the public pixel ids go here, never passwords or tokens. Nothing loads for a visitor until they agree, and visitors whose browser sends Global Privacy Control or Do Not Track are never tracked (while that option is on).</p>
+      </div>
+    </section>
+    <form id="trackingForm" class="admin-card admin-ed-narrow">
+      <div class="admin-section-heading"><div><p class="admin-eyebrow">Meta</p><h2>Meta pixel</h2></div></div>
+      <label class="admin-checkbox-label"><input type="checkbox" id="metaEnabled"> Switch on</label>
+      <label class="admin-label" for="metaPixelId">Pixel id</label>
+      <input class="admin-input" id="metaPixelId" inputmode="numeric" placeholder="123456789012345">
+
+      <div class="admin-section-heading" style="margin-top:20px"><div><p class="admin-eyebrow">TikTok</p><h2>TikTok pixel</h2></div></div>
+      <label class="admin-checkbox-label"><input type="checkbox" id="tiktokEnabled"> Switch on</label>
+      <label class="admin-label" for="tiktokPixelId">Pixel id</label>
+      <input class="admin-input" id="tiktokPixelId" placeholder="C1ABCDEF2GHIJ3KLM">
+
+      <div class="admin-section-heading" style="margin-top:20px"><div><p class="admin-eyebrow">Google</p><h2>Google Ads and Analytics</h2></div></div>
+      <label class="admin-checkbox-label"><input type="checkbox" id="googleEnabled"> Switch on</label>
+      <label class="admin-label" for="googleAdsId">Google Ads id</label>
+      <input class="admin-input" id="googleAdsId" placeholder="AW-123456789">
+      <label class="admin-label" for="googlePurchaseLabel">Purchase conversion label</label>
+      <input class="admin-input" id="googlePurchaseLabel" placeholder="AbC-D_efG-h12345">
+      <label class="admin-label" for="googleGa4Id">Google Analytics 4 id</label>
+      <input class="admin-input" id="googleGa4Id" placeholder="G-ABC123XYZ">
+
+      <div class="admin-section-heading" style="margin-top:20px"><div><p class="admin-eyebrow">Privacy</p><h2>Consent</h2></div></div>
+      <label class="admin-label" for="consentMode">How visitors are asked</label>
+      <select class="admin-select" id="consentMode">
+        <option value="opt_in">Ask first. Nothing loads until the visitor accepts (recommended in the EU, UK and Kenya)</option>
+        <option value="notice_only">Notice only. Loads straight away, with an easy way to switch off</option>
+      </select>
+      <label class="admin-checkbox-label"><input type="checkbox" id="honorPrivacySignals"> Respect Global Privacy Control and Do Not Track</label>
+      <p class="admin-help">When you switch a platform on or off, every visitor is asked again, because their earlier answer covered different partners. Purchase events are sent only for paid orders, with the real amount and currency, and the order reference as the event id so repeats are not double counted. Please make sure your Cookie Policy and Privacy Policy mention these partners.</p>
+      <div class="admin-form-actions"><button type="submit" class="admin-btn">Save</button><p id="trackingMsg" class="admin-msg" style="display:none;"></p></div>
+    </form>
+  </main>
+</div>
+<script src="/dashboard-assets/admin-tracking.js" defer></script>
+</body>
+</html>

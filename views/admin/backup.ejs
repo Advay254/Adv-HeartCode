@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<%- include('../partials/head') %>
+<title>Backup | HeartCode Admin</title>
+</head>
+<body data-page="backup">
+<div class="admin-shell">
+  <%- include('../partials/nav', { activePage: 'backup' }) %>
+  <main class="admin-main">
+    <section class="admin-page-intro">
+      <div>
+        <p class="admin-eyebrow">Settings</p>
+        <h1>Backup and restore</h1>
+        <p>A backup is an encrypted file. Only your <strong>recovery key</strong> can open it, so a stolen file or token is useless to anyone else. <strong>If you lose the recovery key, your backups cannot be opened.</strong> Your clients' websites live in ClarityHeart, which has its own export: back up both on the same schedule.</p>
+      </div>
+    </section>
+
+    <section class="admin-card" id="keyCard">
+      <div class="admin-section-heading"><div><p class="admin-eyebrow">Step 1</p><h2>Recovery key</h2></div></div>
+      <p id="keyStatus" class="admin-help"></p>
+      <label class="admin-label" for="reauthPassword">Admin password (needed to create or rotate)</label>
+      <input class="admin-input" type="password" id="reauthPassword" autocomplete="current-password">
+      <div id="reauthCodeWrap" style="display:none;"><label class="admin-label" for="reauthCode">Two-step code</label><input class="admin-input" id="reauthCode" inputmode="numeric" autocomplete="one-time-code"></div>
+      <div class="admin-form-actions">
+        <button type="button" class="admin-btn" id="createKeyBtn">Create recovery key</button>
+        <button type="button" class="admin-btn admin-btn-secondary" id="rotateKeyBtn" style="display:none;">Rotate recovery key</button>
+        <p id="keyMsg" class="admin-msg" style="display:none;"></p>
+      </div>
+      <div id="keyReveal" class="admin-callout" style="display:none;margin-top:14px;">
+        <p><strong>Save this recovery key now. It is shown once and HeartCode does not keep it.</strong> Store it somewhere safe and separate from your backups, such as a password manager.</p>
+        <textarea class="admin-textarea font-mono" id="keyText" rows="3" readonly></textarea>
+        <div class="admin-form-actions"><button type="button" class="admin-btn admin-btn-secondary" id="copyKeyBtn">Copy</button><button type="button" class="admin-btn admin-btn-secondary" id="saveKeyBtn">Download as text file</button></div>
+      </div>
+      <p id="rotateWarn" class="admin-help" style="display:none;">Rotating makes a new key for new backups. Backups made before still need the OLD key, so keep both.</p>
+    </section>
+
+    <section class="admin-card" id="downloadCard">
+      <div class="admin-section-heading"><div><p class="admin-eyebrow">Step 2</p><h2>Download a backup</h2></div></div>
+      <p id="lastExport" class="admin-help"></p>
+      <fieldset style="border:0;padding:0;margin:0 0 8px;"><legend class="admin-label">Also include (large, optional)</legend><div id="optionalGroups"></div></fieldset>
+      <div class="admin-form-actions"><a class="admin-btn" id="downloadBtn" href="#">Download backup now</a></div>
+    </section>
+
+    <section class="admin-card" id="tokenCard">
+      <div class="admin-section-heading"><div><p class="admin-eyebrow">Automation</p><h2>Automatic backups with n8n</h2></div></div>
+      <p class="admin-help">Create a token, then let n8n fetch an encrypted backup on a schedule and save it somewhere safe. Up to 6 exports per hour. The token is shown once.</p>
+      <div class="admin-form-actions"><input class="admin-input" id="tokenLabel" maxlength="60" placeholder="Label, for example n8n nightly" style="max-width:320px;"><button type="button" class="admin-btn" id="newTokenBtn">Create token</button></div>
+      <div id="tokenReveal" class="admin-callout" style="display:none;margin-top:12px;"><p><strong>Copy this token now. It will not be shown again.</strong></p><textarea class="admin-textarea font-mono" id="tokenText" rows="2" readonly></textarea></div>
+      <div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Label</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody id="tokenRows"></tbody></table></div>
+      <p class="admin-help" style="margin-top:12px;"><strong>n8n HTTP Request node:</strong> Method <code>POST</code>, URL <code id="exportUrl"></code>, Header <code>Authorization</code> = <code>Bearer YOUR_TOKEN</code>, Response Format <code>File</code>. Then send the file to storage you trust (Drive, S3, and so on).</p>
+      <label class="admin-label" for="alertDays">Warn me if there has been no backup for (days)</label>
+      <div class="admin-form-actions"><input class="admin-input" type="number" id="alertDays" min="1" max="90" style="max-width:120px;"><button type="button" class="admin-btn admin-btn-secondary" id="saveAlertBtn">Save</button></div>
+    </section>
+
+    <section class="admin-card" id="verifyCard">
+      <div class="admin-section-heading"><div><p class="admin-eyebrow">Check it works</p><h2>Verify a backup</h2></div></div>
+      <p class="admin-help">An untested backup is not a backup. This opens the file with your recovery key and checks every table, without changing anything.</p>
+      <label class="admin-label" for="verifyFile">Backup file (.zip)</label>
+      <input class="admin-input" type="file" id="verifyFile" accept=".zip,application/zip">
+      <label class="admin-label" for="verifyKey">Recovery key</label>
+      <textarea class="admin-textarea font-mono" id="verifyKey" rows="2" autocomplete="off" spellcheck="false"></textarea>
+      <div class="admin-form-actions"><button type="button" class="admin-btn" id="verifyBtn">Verify</button><p id="verifyMsg" class="admin-msg" style="display:none;"></p></div>
+      <pre id="verifyOut" class="font-mono" style="display:none;white-space:pre-wrap;font-size:12px;margin-top:10px;"></pre>
+    </section>
+
+    <section class="admin-card" id="restore">
+      <div class="admin-section-heading"><div><p class="admin-eyebrow">Emergency</p><h2>Restore from backup</h2></div></div>
+      <p id="restoreBlocked" class="admin-help" style="display:none;">Restore is only available on a brand new install that has not been set up yet. This install is already in use.</p>
+      <div id="restoreForm">
+        <label class="admin-label" for="restoreFile">Backup file (.zip)</label>
+        <input class="admin-input" type="file" id="restoreFile" accept=".zip,application/zip">
+        <label class="admin-label" for="restoreKey">Recovery key</label>
+        <textarea class="admin-textarea font-mono" id="restoreKey" rows="2" autocomplete="off" spellcheck="false"></textarea>
+        <div class="admin-form-actions"><button type="button" class="admin-btn admin-btn-secondary" id="restoreCheckBtn">Check the backup</button></div>
+        <pre id="restoreSummary" class="font-mono" style="display:none;white-space:pre-wrap;font-size:12px;margin:10px 0;"></pre>
+        <div id="restoreConfirmWrap" style="display:none;">
+          <label class="admin-label" for="restoreConfirm">Type RESTORE to confirm</label>
+          <input class="admin-input" id="restoreConfirm" autocomplete="off" style="max-width:220px;">
+          <div class="admin-form-actions"><button type="button" class="admin-btn admin-btn-danger" id="restoreBtn">Restore now</button></div>
+        </div>
+        <p id="restoreMsg" class="admin-msg" style="display:none;"></p>
+      </div>
+      <div id="restoreDone" class="admin-callout" style="display:none;">
+        <h3>Restore complete</h3>
+        <p>Check these settings on this host (names only; values are never stored in a backup):</p>
+        <p><code id="envList"></code></p>
+        <p>Update the <strong>Paystack webhook URL</strong> to your new domain. <code>ENCRYPTION_KEY</code> can be any new strong value, because secrets were re-encrypted for it. Sign in with this host's own admin username and password, and set up two-step login again.</p>
+        <div class="admin-form-actions"><button type="button" class="admin-btn" id="healthBtn">Run health checks</button></div>
+        <ul id="healthOut"></ul>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="/dashboard-assets/admin-backup.js" defer></script>
+</body>
+</html>

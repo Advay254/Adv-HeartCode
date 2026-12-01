@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<%- include('../partials/head') %>
+<title>Blog | HeartCode Admin</title>
+</head>
+<body data-page="blog">
+<div class="admin-shell">
+  <%- include('../partials/nav', { activePage: 'blog' }) %>
+  <main class="admin-main">
+    <section class="admin-page-intro">
+      <div>
+        <p class="admin-eyebrow">Website</p>
+        <h1>Blog</h1>
+        <p>Write articles that appear at <code>/blog</code>. Markdown or HTML both work, and both are cleaned before they are shown: scripts, iframes and event handlers are always removed. Drafts are never public.</p>
+      </div>
+      <div><button type="button" class="admin-btn" id="newPostBtn">New post</button></div>
+    </section>
+
+    <section class="admin-card" id="listCard">
+      <div class="admin-section-heading"><div><p class="admin-eyebrow">All posts</p><h2>Posts</h2></div></div>
+      <div class="admin-table-wrap">
+        <table class="admin-table">
+          <thead><tr><th>Title</th><th>Status</th><th>Address</th><th>Updated</th><th></th></tr></thead>
+          <tbody id="postRows"></tbody>
+        </table>
+      </div>
+      <p id="emptyMsg" class="admin-help" style="display:none;">No posts yet. Select New post to write the first one.</p>
+    </section>
+
+    <section class="admin-card" id="editorCard" style="display:none;">
+      <div class="admin-section-heading"><div><p class="admin-eyebrow" id="editorEyebrow">New</p><h2 id="editorTitle">New post</h2></div></div>
+      <form id="postForm" autocomplete="off">
+        <label class="admin-label" for="title">Title</label>
+        <input class="admin-input" id="title" maxlength="120" required>
+        <p class="admin-help"><span id="titleCount">0</span> / 120</p>
+
+        <label class="admin-label" for="slug">Address (slug)</label>
+        <input class="admin-input" id="slug" maxlength="100" placeholder="made from the title if left empty">
+        <p class="admin-help">Lowercase letters, numbers and hyphens. If you change it later, the old address redirects to the new one.</p>
+
+        <label class="admin-label" for="excerpt">Short summary</label>
+        <textarea class="admin-textarea" id="excerpt" rows="2" maxlength="300"></textarea>
+        <p class="admin-help">Shown on the blog page and used as the description if none is set. Up to 300 characters.</p>
+
+        <label class="admin-label" for="metaTitle">Search title (optional)</label>
+        <input class="admin-input" id="metaTitle" maxlength="70">
+        <p class="admin-help"><span id="metaTitleCount">0</span> / 70. Leave empty to use the post title.</p>
+        <label class="admin-label" for="metaDescription">Search description (optional)</label>
+        <textarea class="admin-textarea" id="metaDescription" rows="2" maxlength="170"></textarea>
+        <p class="admin-help"><span id="metaDescCount">0</span> / 170. Roughly what Google shows under the title.</p>
+
+        <label class="admin-label" for="contentFormat">Format</label>
+        <select class="admin-select" id="contentFormat"><option value="markdown">Markdown</option><option value="html">HTML</option></select>
+        <label class="admin-label" for="rawContent">Content</label>
+        <textarea class="admin-textarea font-mono" id="rawContent" rows="18" required></textarea>
+        <div class="admin-form-actions"><button type="button" class="admin-btn admin-btn-secondary" id="previewBtn">Preview</button><span id="readingTime" class="admin-help"></span></div>
+        <div id="previewBox" class="admin-card legal-content" style="display:none;margin-top:12px;"></div>
+
+        <label class="admin-label" for="coverImageUrl">Cover image address (optional)</label>
+        <input class="admin-input" id="coverImageUrl" type="url" placeholder="https://...">
+        <label class="admin-label" for="coverImageAlt">Cover image description</label>
+        <input class="admin-input" id="coverImageAlt" maxlength="125">
+        <p class="admin-help">Describe the picture for people who cannot see it. Up to 125 characters. Also used when the post is shared on social media (1200 x 630 works best).</p>
+
+        <label class="admin-label" for="authorName">Author (optional)</label>
+        <input class="admin-input" id="authorName" maxlength="80">
+        <label class="admin-label" for="tags">Tags</label>
+        <input class="admin-input" id="tags" placeholder="comma separated, up to 8">
+        <label class="admin-label" for="ctaType">Call to action: website type (optional)</label>
+        <select class="admin-select" id="ctaType"><option value="">None</option></select>
+
+        <label class="admin-label" for="status">Status</label>
+        <select class="admin-select" id="status"><option value="draft">Draft (private)</option><option value="published">Published</option></select>
+        <label class="admin-checkbox-label"><input type="checkbox" id="noindex"> Ask search engines not to list this post</label>
+
+        <div class="admin-form-actions">
+          <button type="submit" class="admin-btn">Save</button>
+          <button type="button" class="admin-btn admin-btn-secondary" id="cancelBtn">Back to list</button>
+          <p id="postMsg" class="admin-msg" style="display:none;"></p>
+        </div>
+      </form>
+    </section>
+  </main>
+</div>
+<script src="/dashboard-assets/admin-blog.js" defer></script>
+</body>
+</html>
