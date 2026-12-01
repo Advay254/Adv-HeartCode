@@ -13,6 +13,7 @@ const sitePasswordCache = require('../lib/sitePasswordCache');
 const { createRateLimiter, createDynamicRateLimiter } = require('../lib/rateLimit');
 const { getCurrencyForIp } = require('../lib/geolocation');
 const { getRate, convertUsdTo, getChargeCurrencyForCountry, formatMoney } = require('../lib/currency');
+const { FREE_LABEL, FREE_TEASER_LABEL, isFreeUsd, withFreeLabel } = require('../lib/priceLabel');
 const { getSiteSettings } = require('../lib/siteSettings');
 const { getActiveScriptsByPlacement } = require('../lib/siteScripts');
 const { listTopForType, resolveTestimonialSections } = require('../lib/publicReviews');
@@ -27,6 +28,10 @@ const { getRealClientIp, getRateLimitKey } = require('../lib/clientIp');
 const { createFreeClaim, verifyFreeClaim, getFreeSettings, recordReferralHit } = require('../lib/freeDeployments');
 const { findApplicableCoupon } = require('../lib/coupons');
 const { resolvePublicBaseUrl } = require('../lib/publicUrl');
+const { cached } = require('../lib/publicCache');
+const { hashSitePassword } = require('../lib/sitePasswordHash');
+const { getTrackingConfig, publicConfig: publicTrackingConfig } = require('../lib/tracking');
+const { timedFetch } = require('../lib/http');
 const { getActiveLegalPage } = require('../lib/legalPages');
 const { getFooterExtras } = require('../lib/footerExtras');
 const { logEvent } = require('../lib/activityEvents');
@@ -57,7 +62,18 @@ const router = express.Router();
 // footer content row (views/partials/public-footer-extras.ejs) and the
 // homepage nav both need this data on every request they run on, so it's
 // fetched once here rather than wired into specific routes/views.
+// Pages that must never be indexed or shown in search results: they carry a
+// token or a payment reference in the URL, or belong to the checkout flow.
+const NOINDEX_PATH_RE = /^\/(build\/[^/]+\/(preview|checkout)(\/.*)?|free\/verify\/.*|resend-details|review\/.*|api\/.*)$/;
+
 router.use(async (req, res, next) => {
+  // Canonical and Open Graph URLs come from PUBLIC_BASE_URL (or the request
+  // host when it is unset) and the clean path only: no query string, no
+  // tracking parameters.
+  res.locals.baseUrl = resolvePublicBaseUrl(req).url;
+  res.locals.canonicalPath = req.path.length > 1 ? req.path.replace(/\/+$/, '') : req.path;
+  res.locals.noindex = NOINDEX_PATH_RE.test(req.path);
+  try { res.locals.trackingConfig = publicTrackingConfig(await getTrackingConfig()); } catch (_e) { res.locals.trackingConfig = null; }
   try {
     const [siteSettings, activeScripts, landing, footerExtras] = await Promise.all([
       getSiteSettings(),
@@ -150,6 +166,11 @@ function round2(n) {
 // gracefully falls back to plain USD (never a raw number mislabeled under
 // the wrong currency) if no rate is cached for it yet.
 async function resolveVisitorPricing(req) {
+  // Free types read FREE (lib/priceLabel.js); every other price is unchanged.
+  return withFreeLabel(await resolveVisitorPricingRaw(req));
+}
+
+async function resolveVisitorPricingRaw(req) {
   // v1.1.9 hotfix Part 3: master on/off switch for this DISPLAY-only
   // conversion, admin-controlled via the Payments page (routes/
   // adminSettings.js's GET/PUT /currency-conversion). Off (the default)
@@ -242,62 +263,9 @@ async function resolveChargeForCheckout(req, priceUsd) {
 // are listed — an inactive type's /build/:slug page 404s (see that route
 // below), so listing it in the sitemap would just be an invitation for a
 // crawler to index a dead end.
-router.get('/sitemap.xml', asyncHandler(async (req, res) => {
-  const rootUrl = `${req.protocol}://${req.get('host')}`;
-  const pool = getPool();
-  const result = await pool.query(
-    'SELECT slug, updated_at FROM website_types WHERE is_active = true ORDER BY display_order ASC, id ASC'
-  );
-  // v1.2.0: every active SEO landing page gets its own <url> entry too --
-  // these are real, independently-indexable pages the same way /explore
-  // or a /build/:slug page is, and the whole point of building them is
-  // for search engines to find them. created_at doubles as lastmod since
-  // this table has no updated_at column of its own (unlike website_types)
-  // -- an admin editing an SEO page's landing_sections doesn't currently
-  // bump anything on the seo_pages row itself, so this is the best
-  // signal available this version, not a claim that the page's content
-  // has never changed since creation.
-  const seoPagesResult = await pool.query(
-    'SELECT slug, created_at FROM seo_pages WHERE is_active = true ORDER BY slug ASC'
-  );
 
-  const urls = [
-    { loc: `${rootUrl}/`, changefreq: 'weekly', priority: '1.0' },
-    { loc: `${rootUrl}/explore`, changefreq: 'weekly', priority: '0.8' },
-    // v1.2.1 Part A: the three legal pages are real, indexable pages too,
-    // just low-priority, rarely-changing ones — 'monthly' rather than
-    // 'weekly', and the lowest priority of anything in this sitemap.
-    { loc: `${rootUrl}/privacy-policy`, changefreq: 'monthly', priority: '0.2' },
-    { loc: `${rootUrl}/terms`, changefreq: 'monthly', priority: '0.2' },
-    { loc: `${rootUrl}/cookie-policy`, changefreq: 'monthly', priority: '0.2' },
-    // v1.2.12: /testimonials only while its admin switch is on. Off means
-    // it is not listed at all (the page itself also 404s).
-    ...(res.locals.siteSettings && res.locals.siteSettings.testimonials_page_enabled === 'true'
-      ? [{ loc: `${rootUrl}/testimonials`, changefreq: 'weekly', priority: '0.5' }]
-      : []),
-    ...result.rows.map(t => ({
-      loc: `${rootUrl}/build/${t.slug}`,
-      changefreq: 'weekly',
-      priority: '0.7',
-      lastmod: t.updated_at ? new Date(t.updated_at).toISOString().slice(0, 10) : null
-    })),
-    ...seoPagesResult.rows.map(p => ({
-      loc: `${rootUrl}/${p.slug}`,
-      changefreq: 'weekly',
-      priority: '0.7',
-      lastmod: p.created_at ? new Date(p.created_at).toISOString().slice(0, 10) : null
-    }))
-  ];
-
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(u => (
-    `  <url>\n    <loc>${escapeHtml(u.loc)}</loc>\n` +
-    (u.lastmod ? `    <lastmod>${u.lastmod}</lastmod>\n` : '') +
-    `    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`
-  )).join('\n')}\n</urlset>`;
-
-  res.set('Content-Type', 'application/xml');
-  res.send(xml);
-}));
+// v1.3.0: sitemap, robots.txt and llms files live in routes/seoFiles.js.
+require('./seoFiles').register(router);
 
 // Apple Pay merchant domain verification (Paystack's "Verify your
 // domain" flow, under Settings > Apple Pay). Apple requires this exact
@@ -359,86 +327,6 @@ router.get('/.well-known/apple-developer-merchantid-domain-association', (req, r
 // generic path — it was never real (see middleware/adminSlug.js's own
 // comment: /admin and /__internal_admin always 404), so there's nothing
 // to leak by naming it.
-router.get('/robots.txt', (req, res) => {
-  const rootUrl = `${req.protocol}://${req.get('host')}`;
-
-  const publicPathRules = [
-    'Allow: /',
-    'Disallow: /api/*',
-    'Disallow: /admin',
-    'Disallow: /build/*/preview',
-    'Disallow: /build/*/checkout',
-    'Disallow: /build/*/checkout/callback',
-    // v1.2.13: promotion click and frame routes are for visitors on other
-    // websites, not for crawlers, and crawling them would only add counts.
-    'Disallow: /go/*',
-    'Disallow: /embed/*'
-  ];
-
-  const lines = [
-    'User-agent: *',
-    ...publicPathRules,
-    '',
-    // v1.1.9 Part C: explicit AI-crawler allow rules, rather than leaving
-    // these to fall through to the wildcard block above. Functionally
-    // that wildcard already permits them (Allow: / with the same path
-    // exclusions) -- these lines exist to make the intent unambiguous to
-    // anyone (or any tool) auditing this file specifically for AI-crawler
-    // policy, and to insulate these agents from ever being caught by a
-    // FUTURE blanket AI-blocking change to the wildcard block without
-    // that change's author having to remember these exist. Being cited
-    // by an AI answer engine is free visibility worth inviting, not
-    // something to guard against.
-    //
-    // Per robots.txt's own spec, a crawler matching a SPECIFIC
-    // User-agent block does not also fall back to the wildcard block --
-    // so this repeats the exact same path exclusions as above, rather
-    // than a bare "Allow: /" that would inadvertently reopen /admin,
-    // /api/*, and the in-progress checkout/preview flow specifically for
-    // these agents. Multiple consecutive User-agent lines sharing one
-    // rule set is valid syntax (RFC 9309) -- grouped here by operator for
-    // readability, all given the same treatment since this project isn't
-    // taking a position on training vs. citation/search use, just
-    // inviting AI visibility generally.
-    '# OpenAI',
-    'User-agent: GPTBot',
-    'User-agent: OAI-SearchBot',
-    'User-agent: ChatGPT-User',
-    ...publicPathRules,
-    '',
-    '# Anthropic (Claude)',
-    'User-agent: ClaudeBot',
-    'User-agent: Claude-SearchBot',
-    'User-agent: Claude-User',
-    ...publicPathRules,
-    '',
-    '# Perplexity',
-    'User-agent: PerplexityBot',
-    'User-agent: Perplexity-User',
-    ...publicPathRules,
-    '',
-    '# Google (AI training/answer surfaces -- Googlebot itself is already covered by the wildcard block above)',
-    'User-agent: Google-Extended',
-    ...publicPathRules,
-    '',
-    '# Apple',
-    'User-agent: Applebot-Extended',
-    ...publicPathRules,
-    '',
-    '# Amazon',
-    'User-agent: Amazonbot',
-    ...publicPathRules,
-    '',
-    '# Meta',
-    'User-agent: Meta-ExternalAgent',
-    ...publicPathRules,
-    '',
-    `Sitemap: ${rootUrl}/sitemap.xml`
-  ];
-
-  res.set('Content-Type', 'text/plain');
-  res.send(lines.join('\n'));
-});
 
 // v1.1.9 Part C: llms.txt -- an emerging, not-yet-fully-standardized
 // convention some AI crawlers/assistants reportedly consult for a
@@ -451,28 +339,6 @@ router.get('/robots.txt', (req, res) => {
 // middleware above -- no new admin input required for this to work out
 // of the box, same approach the homepage's Organization/WebSite JSON-LD
 // already takes.
-router.get('/llms.txt', (req, res) => {
-  const rootUrl = `${req.protocol}://${req.get('host')}`;
-  const siteTitle = res.locals.siteSettings.site_title;
-  const metaDescription = res.locals.siteSettings.meta_description;
-
-  const lines = [
-    `# ${siteTitle}`,
-    '',
-    `> ${metaDescription}`,
-    '',
-    `${siteTitle} is a client-facing website builder. A visitor picks a website type, fills in a short form, gets AI-polished copy dropped into a live preview, and pays to have the finished site deployed live -- no design or coding skill needed.`,
-    '',
-    '## Pages',
-    '',
-    `- [Home](${rootUrl}/): overview, how it works, and pricing`,
-    `- [How it works](${rootUrl}/#how-it-works): the three-step build -> preview -> pay flow`,
-    `- [Browse website types](${rootUrl}/explore): every website type currently available to build`
-  ];
-
-  res.set('Content-Type', 'text/plain');
-  res.send(lines.join('\n'));
-});
 
 // v1.2.0: extracted from the old GET / handler so the exact same
 // section-rendering logic (hero/footer extraction, category_teaser and
@@ -522,7 +388,7 @@ async function renderLandingPage(req, res, { pageSlug, pageTitle, pageDescriptio
   // comment for why the two are deliberately separate fields, not one
   // reused for both purposes.
   if (isHomepage) {
-    const rootUrl = `${req.protocol}://${req.get('host')}`;
+    const rootUrl = res.locals.baseUrl;
     const orgLogo = res.locals.siteSettings.logo_url || res.locals.siteSettings.og_image_url || '';
     const sameAs = [
       res.locals.siteSettings.social_twitter_url,
@@ -700,7 +566,8 @@ async function renderLandingPage(req, res, { pageSlug, pageTitle, pageDescriptio
           // but hasn't assigned/activated anything) has no price to show —
           // the partial renders the card without a price line rather than
           // a misleading "$0" in that case.
-          ...(cheapest ? priceFor(Number(cheapest.price_usd) || 0) : {})
+          ...(cheapest ? priceFor(Number(cheapest.price_usd) || 0) : {}),
+          teaserLabel: cheapest && isFreeUsd(Number(cheapest.price_usd) || 0) ? FREE_TEASER_LABEL : null
         };
       });
     } else {
@@ -714,13 +581,15 @@ async function renderLandingPage(req, res, { pageSlug, pageTitle, pageDescriptio
           name: t.name,
           description: t.description,
           iconName: t.icon_name,
-          ...priceFor(priceUsd)
+          ...priceFor(priceUsd),
+          teaserLabel: isFreeUsd(priceUsd) ? FREE_TEASER_LABEL : null
         };
       });
     }
   }
 
   res.render('public/landing', {
+    preloadHero: true,
     pageTitle: pageTitle || null,
     pageDescription: pageDescription || null,
     statsNumber,
@@ -734,11 +603,19 @@ async function renderLandingPage(req, res, { pageSlug, pageTitle, pageDescriptio
   });
 }
 
-router.get('/', asyncHandler(async (req, res) => {
+// The part of the micro-cache key that depends on the visitor: prices are shown
+// per country and currency. Geolocation is a local database lookup.
+async function visitorCacheKey(req) {
+  const geo = await getCurrencyForIp(getRealClientIp(req));
+  return `${geo.countryCode || 'XX'}:${geo.currency || 'USD'}`;
+}
+const cachedPricePage = (handler) => cached(handler, { keyFn: visitorCacheKey, priceDependent: true });
+
+router.get('/', cachedPricePage(asyncHandler(async (req, res) => {
   // v1.2.23: visits that came from the "Built with HeartCode" badge on a free site.
   if (req.query.ref === 'free-site') recordReferralHit(getRealClientIp(req));
   await renderLandingPage(req, res, { pageSlug: 'home', pageTitle: null, pageDescription: null, isHomepage: true });
-}));
+})));
 
 // v1.1.4 Part D: shared by GET /explore and GET /explore/:categorySlug so
 // both format a website_types row into the exact same shape the card
@@ -761,7 +638,7 @@ function formatExploreType(t, priceFor) {
   };
 }
 
-router.get('/explore', asyncHandler(async (req, res) => {
+router.get('/explore', cachedPricePage(asyncHandler(async (req, res) => {
   const pool = getPool();
 
   // v1.1.4 Part D: categories are fetched regardless — the view itself
@@ -813,9 +690,9 @@ router.get('/explore', asyncHandler(async (req, res) => {
     // filtered.
     websiteTypes: allTypes
   });
-}));
+})));
 
-router.get('/explore/:categorySlug', asyncHandler(async (req, res) => {
+router.get('/explore/:categorySlug', cachedPricePage(asyncHandler(async (req, res) => {
   const pool = getPool();
   const categoryResult = await pool.query(
     'SELECT * FROM website_categories WHERE slug = $1 AND is_active = true',
@@ -842,7 +719,7 @@ router.get('/explore/:categorySlug', asyncHandler(async (req, res) => {
     category: { name: category.name, description: category.description, iconName: category.icon_name },
     websiteTypes: typesResult.rows.map(t => formatExploreType(t, priceFor))
   });
-}));
+})));
 
 router.get('/build/:slug', asyncHandler(async (req, res) => {
   const pool = getPool();
@@ -876,7 +753,7 @@ router.get('/build/:slug', asyncHandler(async (req, res) => {
   // currency), search engines indexing this markup need one stable,
   // currency-explicit value, not something that varies by who/where the
   // crawler happens to be.
-  const rootUrl = `${req.protocol}://${req.get('host')}`;
+  const rootUrl = res.locals.baseUrl;
   const structuredData = [
     {
       '@context': 'https://schema.org',
@@ -974,6 +851,8 @@ router.get('/build/:slug/checkout', asyncHandler(async (req, res) => {
   const isFree = priceUsd === 0;
   const freeSettings = isFree ? await getFreeSettings() : null;
   res.render('public/checkout', {
+    trackingPage: 'checkout',
+    freeLabel: FREE_LABEL,
     pageTitle: `Checkout, ${t.name}`,
     websiteType: { id: t.id, slug: t.slug, name: t.name, chargeDisplay: formatMoney(charge.amount, charge.currency) },
     isFree,
@@ -1011,7 +890,7 @@ async function startFreeCheckout(req, res, { websiteType, email, sitePassword, s
   const trimmedPassword = typeof sitePassword === 'string' ? sitePassword.trim() : '';
   let sitePasswordHash = null;
   if (trimmedPassword) {
-    sitePasswordHash = crypto.createHash('sha256').update(trimmedPassword).digest('hex');
+    sitePasswordHash = await hashSitePassword(trimmedPassword);
     sitePasswordCache.store(reference, trimmedPassword);
   }
 
@@ -1062,7 +941,8 @@ router.post('/build/:slug/coupon', express.json({ limit: '2kb', inflate: false }
     valid: true,
     percent: applied.percent,
     beforeDisplay: formatMoney(before.amount, before.currency),
-    afterDisplay: formatMoney(after.amount, after.currency)
+    // A 100 percent coupon leaves nothing to pay: show the same FREE label.
+    afterDisplay: Number(applied.discountedUsd) === 0 ? FREE_LABEL : formatMoney(after.amount, after.currency)
   });
 }));
 
@@ -1176,7 +1056,7 @@ router.post('/build/:slug/checkout', express.json({ limit: '10kb', inflate: fals
     // Only the hash goes to Postgres. The plaintext goes into the
     // in-memory cache so the "site ready" email can include it later —
     // see lib/sitePasswordCache.js for why this needs to exist at all.
-    sitePasswordHash = crypto.createHash('sha256').update(trimmedPassword).digest('hex');
+    sitePasswordHash = await hashSitePassword(trimmedPassword);
     sitePasswordCache.store(reference, trimmedPassword);
   }
 
@@ -1222,11 +1102,11 @@ router.post('/build/:slug/checkout', express.json({ limit: '10kb', inflate: fals
       sessionId || null, renderId, couponId, couponCode, discountPercent]
   );
 
-  const callbackUrl = `${req.protocol}://${req.get('host')}/build/${websiteType.slug}/checkout/callback`;
+  const callbackUrl = `${res.locals.baseUrl}/build/${websiteType.slug}/checkout/callback`;
 
   let initData;
   try {
-    const initRes = await fetch('https://api.paystack.co/transaction/initialize', {
+    const initRes = await timedFetch('https://api.paystack.co/transaction/initialize', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1340,7 +1220,13 @@ router.get('/build/:slug/checkout/callback', asyncHandler(async (req, res) => {
     } catch (err) { /* analytics never affects the page */ }
   }
 
-  res.render('public/checkout-callback', { pageTitle: 'Checkout result', outcome, siteUrl, reference, slug: req.params.slug, checkoutScripts });
+  // Purchase for the ad pixels: real, server-side values of THIS transaction.
+  // The reference doubles as the event id so a platform can de-duplicate.
+  let trackingPurchase = null;
+  if (outcome === 'success' && result.site && !result.site.is_free && Number(result.site.charge_amount) > 0) {
+    trackingPurchase = { id: String(result.site.reference), value: Number(Number(result.site.charge_amount).toFixed(2)), currency: String(result.site.charge_currency || 'USD') };
+  }
+  res.render('public/checkout-callback', { pageTitle: 'Checkout result', outcome, siteUrl, reference, slug: req.params.slug, checkoutScripts, trackingPurchase, trackingPage: 'checkout-callback' });
 }));
 
 // v1.1.2 Part C: resend site details, client self-service, no account
@@ -1514,7 +1400,10 @@ router.post('/api/resend-details', express.json({ limit: '10kb', inflate: false 
 // relying on route order alone to make a collision harmless — order
 // prevents a collision from breaking something that already worked, but
 // it can't stop the new page itself from being silently unreachable.
-router.get('/:seoSlug', asyncHandler(async (req, res, next) => {
+// v1.3.0: the blog. Must come before the catch-all SEO page route below.
+require('./blogPublic').register(router);
+
+router.get('/:seoSlug', cachedPricePage(asyncHandler(async (req, res, next) => {
   const pool = getPool();
   const result = await pool.query('SELECT * FROM seo_pages WHERE slug = $1', [req.params.seoSlug]);
 
@@ -1561,6 +1450,6 @@ router.get('/:seoSlug', asyncHandler(async (req, res, next) => {
     pageDescription: seoPageRow.meta_description,
     renderedContent
   });
-}));
+})));
 
 module.exports = router;

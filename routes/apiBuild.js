@@ -56,12 +56,21 @@ router.post('/:slug/generate', handleImageUpload, express.json({ inflate: false 
     return res.status(429).json({ error: limiterMessage });
   }
 
-  const result = await generateSite(websiteType, {
-    body: req.body,
-    isMultipart: Boolean(req.is('multipart/form-data')),
-    files: req.files || [],
-    rejectedImageFields: req.hcRejectedImageFields || []
-  });
+  let result;
+  try {
+    result = await generateSite(websiteType, {
+      body: req.body,
+      isMultipart: Boolean(req.is('multipart/form-data')),
+      files: req.files || [],
+      rejectedImageFields: req.hcRejectedImageFields || []
+    });
+  } catch (err) {
+    // The daily AI cost cap and upstream timeouts get a clear, safe message.
+    if (err && (err.code === 'AI_QUOTA' || err.code === 'HC_TIMEOUT')) {
+      return res.status(err.status || 503).json({ error: err.message });
+    }
+    throw err;
+  }
 
   if (!result.ok) {
     return res.status(result.status).json(result.body);

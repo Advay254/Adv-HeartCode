@@ -6,6 +6,7 @@ const { encrypt, decrypt, maskSecret } = require('../lib/crypto');
 const { requireAdminSession } = require('../middleware/requireAdminSession');
 const { requireCsrf } = require('../middleware/requireCsrf');
 const { logEvent } = require('../lib/activityEvents');
+const { timedFetch } = require('../lib/http');
 
 const router = express.Router();
 router.use(requireAdminSession);
@@ -179,9 +180,9 @@ router.post('/:id/fetch-models', requireCsrf, asyncHandler(async (req, res) => {
 
     try {
       const url = `${provider.base_url.replace(/\/+$/, '')}/models`;
-      const response = await fetch(url, {
+      const response = await timedFetch(url, {
         headers: { Authorization: `Bearer ${plaintextKey}` }
-      });
+      }, { timeoutMs: 15000, label: 'The AI provider' });
 
       if (!response.ok) {
         errors.push(`key #${keyRow.id}: HTTP ${response.status}`);

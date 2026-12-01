@@ -9,6 +9,7 @@ const { CATEGORY_ICON_NAMES, ALL_ICON_NAMES } = require('../lib/icons');
 const { SECTION_TYPES, DEFAULT_CONTENT, ACCENT_COLOR_NAMES } = require('../lib/landingSectionTypes');
 const { countPendingReviews } = require('../lib/reviews');
 const { getSiteSettings } = require('../lib/siteSettings');
+const { getSetupStatus } = require('../lib/setupState');
 
 const router = express.Router();
 
@@ -53,12 +54,31 @@ router.use(asyncHandler(async (req, res, next) => {
   next();
 }));
 
+// First-run question (see views/partials/nav.ejs): shown on every admin page
+// while the install is still waiting for its owner's choice.
+router.use(asyncHandler(async (req, res, next) => {
+  res.locals.setupPending = (await getSetupStatus()) === 'pending';
+  next();
+}));
+
 router.get(`${INTERNAL_ADMIN_PREFIX}/`, (req, res) => {
   res.render('admin/overview');
 });
 
 router.get(`${INTERNAL_ADMIN_PREFIX}/payments`, (req, res) => {
   res.render('admin/paystack');
+});
+
+router.get(`${INTERNAL_ADMIN_PREFIX}/backup`, (req, res) => {
+  res.render('admin/backup');
+});
+
+router.get(`${INTERNAL_ADMIN_PREFIX}/tracking`, (req, res) => {
+  res.render('admin/tracking');
+});
+
+router.get(`${INTERNAL_ADMIN_PREFIX}/blog`, (req, res) => {
+  res.render('admin/blog');
 });
 
 router.get(`${INTERNAL_ADMIN_PREFIX}/free`, (req, res) => {

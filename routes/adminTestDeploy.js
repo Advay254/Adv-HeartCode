@@ -168,7 +168,7 @@ router.post('/:slug', requireCsrf, handleImageUpload, asyncHandler(async (req, r
   // ---- html: same post-processing a real deployment applies ----
   let htmlToDeploy = addTargetBlankToExternalLinks(generated.html);
   if (sitePassword) {
-    const hash = crypto.createHash('sha256').update(sitePassword).digest('hex');
+    const hash = await require('../lib/sitePasswordHash').hashSitePassword(sitePassword);
     htmlToDeploy = await injectPasswordGate(htmlToDeploy, hash, websiteType.id, websiteType.name);
   }
 
