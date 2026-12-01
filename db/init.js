@@ -10,10 +10,48 @@ function getPool() {
   if (!pool) {
     pool = new Pool({
       connectionString: process.env.DATABASE_URL,
-      ssl: getSslConfig()
+      ssl: getSslConfig(),
+      ...getPoolLimits()
     });
+    // An idle client can be dropped by the database or a pooler. Without a
+    // listener that error would crash the process.
+    pool.on('error', (err) => console.error('[DB] Idle client error (the pool replaces it):', err.message));
   }
   return pool;
+}
+
+/**
+ * Explicit pool limits, all overridable by environment variables:
+ *   DB_POOL_MAX                 connections kept open at most (default 10)
+ *   DB_IDLE_TIMEOUT_MS          close a connection idle this long (default 30000)
+ *   DB_CONNECT_TIMEOUT_MS       give up waiting for a connection (default 10000)
+ *   DB_STATEMENT_TIMEOUT_MS     longest an ordinary query may run (default 45000, 0 = off)
+ *
+ * query_timeout is enforced by the client and works behind any pooler.
+ * statement_timeout is also sent to the server as a startup parameter, so the
+ * server cancels the query too, EXCEPT when the connection string points at a
+ * transaction-mode pooler (port 6543 or a "pooler" host, as Supabase uses),
+ * which can reject unknown startup parameters. There the client-side limit
+ * alone applies. Backup export streams use their own connection settings.
+ */
+function getPoolLimits() {
+  const num = (name, fallback) => {
+    const n = Number(process.env[name]);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  };
+  const statementMs = num('DB_STATEMENT_TIMEOUT_MS', 45000);
+  const url = String(process.env.DATABASE_URL || '');
+  const looksLikeTransactionPooler = /:6543\b/.test(url) || /pooler\./i.test(url);
+  const limits = {
+    max: Math.max(1, num('DB_POOL_MAX', 10)),
+    idleTimeoutMillis: num('DB_IDLE_TIMEOUT_MS', 30000),
+    connectionTimeoutMillis: num('DB_CONNECT_TIMEOUT_MS', 10000)
+  };
+  if (statementMs > 0) {
+    limits.query_timeout = statementMs + 5000;
+    if (!looksLikeTransactionPooler) limits.statement_timeout = statementMs;
+  }
+  return limits;
 }
 
 /**
@@ -1811,9 +1849,134 @@ CREATE TABLE IF NOT EXISTS free_referral_hits (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (day, ip_hash)
 );
+
+-- v1.3.0: blog (admin-written posts, public at /blog)
+CREATE TABLE IF NOT EXISTS blog_posts (
+  id SERIAL PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE
+    CHECK (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$' AND char_length(slug) <= 100),
+  title TEXT NOT NULL CHECK (char_length(title) BETWEEN 1 AND 120),
+  excerpt TEXT CHECK (excerpt IS NULL OR char_length(excerpt) <= 300),
+  meta_title TEXT CHECK (meta_title IS NULL OR char_length(meta_title) <= 70),
+  meta_description TEXT CHECK (meta_description IS NULL OR char_length(meta_description) <= 170),
+  content_format TEXT NOT NULL DEFAULT 'markdown' CHECK (content_format IN ('markdown', 'html')),
+  raw_content TEXT NOT NULL CHECK (char_length(raw_content) <= 300000),
+  content_text TEXT NOT NULL DEFAULT '',
+  cover_image_url TEXT CHECK (cover_image_url IS NULL OR (cover_image_url LIKE 'https://%' AND char_length(cover_image_url) <= 2000)),
+  cover_image_alt TEXT CHECK (cover_image_alt IS NULL OR char_length(cover_image_alt) <= 125),
+  author_name TEXT NOT NULL DEFAULT '',
+  tags TEXT[] NOT NULL DEFAULT '{}',
+  cta_website_type_id INTEGER REFERENCES website_types(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published')),
+  published_at TIMESTAMPTZ,
+  noindex BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_blog_posts_published
+  ON blog_posts (published_at DESC, id DESC) WHERE status = 'published';
+CREATE INDEX IF NOT EXISTS idx_blog_posts_tags ON blog_posts USING gin (tags);
+
+CREATE TABLE IF NOT EXISTS blog_slug_history (
+  old_slug TEXT PRIMARY KEY,
+  post_id INTEGER NOT NULL REFERENCES blog_posts(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- v1.3.0: tracking pixels (public identifiers only, no secrets)
+CREATE TABLE IF NOT EXISTS tracking_config (
+  id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  meta_enabled BOOLEAN NOT NULL DEFAULT false,
+  meta_pixel_id TEXT NOT NULL DEFAULT '',
+  tiktok_enabled BOOLEAN NOT NULL DEFAULT false,
+  tiktok_pixel_id TEXT NOT NULL DEFAULT '',
+  google_enabled BOOLEAN NOT NULL DEFAULT false,
+  google_ads_id TEXT NOT NULL DEFAULT '',
+  google_purchase_label TEXT NOT NULL DEFAULT '',
+  google_ga4_id TEXT NOT NULL DEFAULT '',
+  consent_mode TEXT NOT NULL DEFAULT 'opt_in' CHECK (consent_mode IN ('opt_in', 'notice_only')),
+  honor_privacy_signals BOOLEAN NOT NULL DEFAULT true,
+  consent_version INTEGER NOT NULL DEFAULT 1,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+INSERT INTO tracking_config (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
+-- v1.3.0: backup and restore
+CREATE TABLE IF NOT EXISTS backup_config (
+  id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  recovery_public_key TEXT NOT NULL DEFAULT '',
+  recovery_key_id TEXT NOT NULL DEFAULT '',
+  recovery_key_created_at TIMESTAMPTZ,
+  last_export_at TIMESTAMPTZ,
+  last_export_status TEXT NOT NULL DEFAULT '',
+  alert_after_days INTEGER NOT NULL DEFAULT 3 CHECK (alert_after_days BETWEEN 1 AND 90),
+  last_alert_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+INSERT INTO backup_config (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS backup_api_tokens (
+  id SERIAL PRIMARY KEY,
+  label TEXT NOT NULL CHECK (char_length(label) BETWEEN 1 AND 60),
+  token_hash TEXT NOT NULL UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_used_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ
+);
+
+-- Single row. A database that already holds real data (any website type,
+-- deployment or review) is "fresh" automatically, so an existing live site is
+-- never interrupted by the first-run question. A genuinely new, empty install
+-- starts as "pending".
+CREATE TABLE IF NOT EXISTS setup_state (
+  id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'fresh', 'restored')),
+  completed_at TIMESTAMPTZ
+);
+INSERT INTO setup_state (id, status, completed_at)
+SELECT 1,
+  CASE WHEN EXISTS (SELECT 1 FROM website_types WHERE NOT is_deleted_placeholder)
+         OR EXISTS (SELECT 1 FROM deployed_sites)
+         OR EXISTS (SELECT 1 FROM reviews)
+       THEN 'fresh' ELSE 'pending' END,
+  CASE WHEN EXISTS (SELECT 1 FROM website_types WHERE NOT is_deleted_placeholder)
+         OR EXISTS (SELECT 1 FROM deployed_sites)
+         OR EXISTS (SELECT 1 FROM reviews)
+       THEN NOW() ELSE NULL END
+ON CONFLICT (id) DO NOTHING;
+
+-- v1.3.0: confirmation emails that failed to send are retried from here.
+CREATE TABLE IF NOT EXISTS email_outbox (
+  id BIGSERIAL PRIMARY KEY,
+  reference TEXT NOT NULL,
+  template TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_error TEXT,
+  payload JSONB,
+  sent_at TIMESTAMPTZ,
+  gave_up_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (reference, template)
+);
+ALTER TABLE email_outbox ADD COLUMN IF NOT EXISTS payload JSONB;
+CREATE INDEX IF NOT EXISTS idx_email_outbox_due ON email_outbox (next_attempt_at) WHERE sent_at IS NULL AND gave_up_at IS NULL;
+
+-- v1.3.0: AI generation cost control. One row per UTC day.
+CREATE TABLE IF NOT EXISTS ai_usage_daily (
+  day DATE PRIMARY KEY,
+  calls INTEGER NOT NULL DEFAULT 0,
+  warned_80 BOOLEAN NOT NULL DEFAULT false,
+  warned_100 BOOLEAN NOT NULL DEFAULT false
+);
+
+-- v1.3.0: lease for finalizing a payment without holding a transaction open
+-- across network calls (see lib/finalizeDeployment.js).
+ALTER TABLE pending_deployments ADD COLUMN IF NOT EXISTS finalize_lease_until TIMESTAMPTZ;
+ALTER TABLE pending_deployments ADD COLUMN IF NOT EXISTS finalize_started_at TIMESTAMPTZ;
 `;
 
-const CURRENT_VERSION = '1.2.23';
+const CURRENT_VERSION = '1.3.0';
 
 /**
  * v1.2.3: trigram indexes for the Deployments page's partial-match search
@@ -1850,6 +2013,83 @@ async function ensureSearchIndexes(db) {
 }
 
 /**
+ * v1.3.0: Row Level Security on EVERY table in the public schema, with no
+ * policies. Supabase exposes the public schema through its REST API using the
+ * public anon key; with RLS off, anyone holding that key could read or write
+ * these tables. With RLS on and no policy, the anon and authenticated roles
+ * can do nothing. The app itself connects as the table owner (or a role with
+ * BYPASSRLS, such as Supabase's postgres role) and is unaffected. FORCE ROW
+ * LEVEL SECURITY is deliberately NOT used, so the owner keeps full access.
+ *
+ * It loops over pg_tables, so every table created by a later migration is
+ * covered on the next boot automatically. Plain Postgres and Aiven have no
+ * anon or authenticated role: those steps are skipped silently.
+ */
+async function enableRowLevelSecurity(db) {
+  try {
+    await db.query(`
+DO $$
+DECLARE r RECORD;
+BEGIN
+  FOR r IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
+    BEGIN
+      EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', 'public', r.tablename);
+    EXCEPTION WHEN OTHERS THEN
+      RAISE WARNING 'Could not enable RLS on public.%: %', r.tablename, SQLERRM;
+    END;
+  END LOOP;
+
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    BEGIN
+      REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon;
+      REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon;
+      ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon;
+      ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon;
+    EXCEPTION WHEN OTHERS THEN
+      RAISE WARNING 'Could not revoke privileges from anon: %', SQLERRM;
+    END;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    BEGIN
+      REVOKE ALL ON ALL TABLES IN SCHEMA public FROM authenticated;
+      REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM authenticated;
+      ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM authenticated;
+      ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM authenticated;
+    EXCEPTION WHEN OTHERS THEN
+      RAISE WARNING 'Could not revoke privileges from authenticated: %', SQLERRM;
+    END;
+  END IF;
+END $$;`);
+    console.log('[DB] Row Level Security enabled on all public tables.');
+  } catch (err) {
+    // Never stops boot. The check below and the admin overview notice report it.
+    console.error('[DB] Could not enable Row Level Security (see the admin overview notice):', err.message);
+  }
+}
+
+/**
+ * Reports tables with RLS off, and tables the anon or authenticated role can
+ * still touch. Used at boot and by the admin overview.
+ * Verify by hand with:
+ *   select tablename, rowsecurity from pg_tables where schemaname = 'public';
+ */
+async function checkRlsStatus(db) {
+  const result = { checked: false, tablesWithoutRls: [], exposedTo: [], error: null };
+  try {
+    const t = await db.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND rowsecurity = false ORDER BY tablename");
+    result.tablesWithoutRls = t.rows.map((r) => r.tablename);
+    const g = await db.query(`
+      SELECT DISTINCT grantee, table_name FROM information_schema.role_table_grants
+      WHERE table_schema = 'public' AND grantee IN ('anon', 'authenticated') ORDER BY grantee, table_name`);
+    result.exposedTo = g.rows.map((r) => `${r.grantee}:${r.table_name}`);
+    result.checked = true;
+  } catch (err) {
+    result.error = err.message;
+  }
+  return result;
+}
+
+/**
  * Runs schema + migrations, then records the current schema_version once.
  * Safe to call on every server boot. Throws (after logging) on any failure
  * so the caller can fail fast instead of serving traffic against a broken DB.
@@ -1871,6 +2111,14 @@ async function initDB() {
     console.log('[DB] Migrations ready.');
 
     await ensureSearchIndexes(db);
+    await enableRowLevelSecurity(db);
+    const rls = await checkRlsStatus(db);
+    if (rls.checked && (rls.tablesWithoutRls.length || rls.exposedTo.length)) {
+      console.warn(`[SECURITY] ROW LEVEL SECURITY WARNING: ${rls.tablesWithoutRls.length} public table(s) have RLS off${rls.tablesWithoutRls.length ? ` (${rls.tablesWithoutRls.slice(0, 10).join(', ')})` : ''}; anon/authenticated privileges on ${rls.exposedTo.length} table(s). Anyone with the Supabase anon key could reach them. Run: select tablename, rowsecurity from pg_tables where schemaname = 'public';`);
+    }
+    if (process.env.NODE_ENV === 'production' && !String(process.env.DATABASE_CA_CERT || '').trim()) {
+      console.warn('[SECURITY] DATABASE_CA_CERT is not set: the database connection is encrypted but the server certificate is NOT verified. See DEPLOYMENT.md for where to get the CA certificate.');
+    }
 
     // v1.1.6 INCIDENT DIAGNOSTIC: purely informational, never blocks boot
     // (see db/init.js's NOT VALID comment on landing_sections_section_type_check
@@ -1919,4 +2167,4 @@ async function initDB() {
   }
 }
 
-module.exports = { getPool, initDB };
+module.exports = { getPool, initDB, checkRlsStatus };
